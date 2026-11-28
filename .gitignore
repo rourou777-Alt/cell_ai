@@ -14,3 +14,4 @@
 
 # Local command output
 /forge-test.log
+.env
