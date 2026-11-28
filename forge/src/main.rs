@@ -6,6 +6,7 @@ mod bevy_builder;
 mod bevy_cheatsheet;
 mod bevy_verify;
 mod concept;
+mod diagnostic;
 mod godot;
 mod llm;
 mod memoire;
@@ -55,6 +56,22 @@ struct Arguments {
     /// Dossier de mémoire et cache du générateur.
     #[arg(long, default_value = ".forge")]
     memoire: PathBuf,
+
+    /// Fichier de journaux d'erreur Forge à diagnostiquer au lieu de générer un jeu.
+    #[arg(long)]
+    erreurs: Option<PathBuf>,
+
+    /// URL d'une passerelle IA compatible OpenAI (AI Gateway) alternative à Ollama.
+    #[arg(long)]
+    passerelle_ia: Option<String>,
+
+    /// Clé d'API pour la passerelle IA.
+    #[arg(long)]
+    cle_passerelle: Option<String>,
+
+    /// Modèle à utiliser sur la passerelle IA.
+    #[arg(long)]
+    modele_passerelle: Option<String>,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -70,7 +87,11 @@ fn main() -> anyhow::Result<()> {
     }
 
     let memoire = memoire::Memoire::ouvrir(&arguments.memoire)?;
-    llm::configurer(arguments.modele, Some(memoire.dossier_cache()));
+    let passerelle = match (&arguments.passerelle_ia, &arguments.cle_passerelle, &arguments.modele_passerelle) {
+        (Some(url), Some(cle), Some(modele)) => Some((url.clone(), cle.clone(), modele.clone())),
+        _ => None,
+    };
+    llm::configurer(arguments.modele, Some(memoire.dossier_cache()), passerelle);
     let modeles = llm::lister_modeles()?;
     let modele = llm::modele_utilise();
     let modele_present = modeles.iter().any(|disponible| {
@@ -85,6 +106,14 @@ fn main() -> anyhow::Result<()> {
                 modeles.join(", ")
             }
         );
+    }
+
+    if let Some(chemin_erreurs) = &arguments.erreurs {
+        let journaux = std::fs::read_to_string(chemin_erreurs)
+            .with_context(|| format!("lecture des journaux d'erreur impossible : {}", chemin_erreurs.display()))?;
+        let diagnostic = crate::diagnostic::diagnostiquer(&journaux)?;
+        println!("{diagnostic}");
+        return Ok(());
     }
 
     bevy_agent::construire(

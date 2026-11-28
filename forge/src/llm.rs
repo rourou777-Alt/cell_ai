@@ -153,7 +153,11 @@ pub fn demander_avec(prompt: &str, options: Options) -> Result<String> {
         }
     }
 
-    let reponse = generer_en_flux(prompt, options)?;
+    let reponse = if passerelle_active() {
+        generer_via_passerelle(prompt, options)
+    } else {
+        generer_en_flux(prompt, options)
+    }?;
     if let Some(chemin) = fichier_cache {
         // Le cache est facultatif : une erreur d'écriture ne doit pas interrompre la génération.
         let _ = util::ecrire_atomique(&chemin, &reponse);
@@ -399,6 +403,59 @@ fn generer_en_flux(prompt: &str, options: Options) -> Result<String> {
         bail!("le modèle a renvoyé une réponse vide");
     }
     Ok(texte)
+}
+
+/// Appelle une passerelle IA compatible OpenAI (AI Gateway) au lieu d'Ollama local.
+fn generer_via_passerelle(prompt: &str, options: Options) -> Result<String> {
+    let config = CONFIGURATION
+        .get()
+        .and_then(|c| c.passerelle.as_ref())
+        .context("passerelle IA non configurée")?;
+
+    let client = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(DELAI_MAX_SECONDES))
+        .build()?;
+
+    let corps = json!({
+        "model": config.modele,
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": options.temperature,
+        "max_tokens": MAX_TOKENS_REPONSE,
+        "stream": false
+    });
+
+    let reponse = client
+        .post(&config.url)
+        .header("Authorization", format!("Bearer {}", config.cle))
+        .header("Content-Type", "application/json")
+        .json(&corps)
+        .send()
+        .with_context(|| format!("passerelle IA injoignable : {}", config.url))?;
+
+    if !reponse.status().is_success() {
+        let statut = reponse.status();
+        let detail = reponse.text().unwrap_or_default();
+        bail!("passerelle IA a répondu {statut} : {detail}");
+    }
+
+    let valeur: serde_json::Value = reponse
+        .json()
+        .context("réponse de la passerelle IA illisible")?;
+
+    if let Some(erreur) = valeur.get("error") {
+        bail!("passerelle IA a renvoyé une erreur : {erreur}");
+    }
+
+    let texte = valeur
+        .pointer("/choices/0/message/content")
+        .and_then(|v| v.as_str())
+        .context("réponse de la passerelle IA sans contenu")?;
+
+    let texte = retirer_reflexion(texte);
+    if texte.trim().is_empty() {
+        bail!("la passerelle IA a renvoyé une réponse vide");
+    }
+    Ok(texte.to_string())
 }
 
 #[cfg(test)]
