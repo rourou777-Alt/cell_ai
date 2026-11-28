@@ -3,6 +3,7 @@
 use crate::util;
 use anyhow::{anyhow, bail, Context, Result};
 use reqwest::blocking::{Client, Response};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs;
 use std::io::Read;
@@ -18,6 +19,7 @@ const MAX_DOWNLOAD_ATTEMPTS: usize = 3;
 const MAX_IMAGE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_AUDIO_BYTES: usize = 6 * 1024 * 1024;
 
+#[derive(Clone, Serialize, Deserialize)]
 struct Media {
     path: String,
     title: String,
@@ -25,6 +27,7 @@ struct Media {
     license: String,
     license_url: String,
     page_url: String,
+    #[serde(skip)]
     bytes: Vec<u8>,
 }
 
@@ -99,6 +102,14 @@ Les deux fichiers sont déjà dans `assets/`; utilise réellement les deux et n'
         &self.soundtrack.path
     }
 
+    /// Métadonnées des médias téléchargés, pour l'historique.
+    pub fn infos(&self) -> (InfoMedia, InfoMedia) {
+        (
+            self.background.to_info(),
+            self.soundtrack.to_info(),
+        )
+    }
+
     #[cfg(test)]
     pub fn pour_test(image: &str, audio: &str) -> Self {
         let media = |path: &str, title: &str| Media {
@@ -164,6 +175,29 @@ Les deux chemins sont déjà présents dans le projet. Charge-les avec `load()` 
 enum TypeMedia {
     Image,
     Audio,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct InfoMedia {
+    pub chemin: String,
+    pub titre: String,
+    pub auteur: String,
+    pub licence: String,
+    pub url_licence: String,
+    pub url_page: String,
+}
+
+impl Media {
+    fn to_info(&self) -> InfoMedia {
+        InfoMedia {
+            chemin: self.path.clone(),
+            titre: self.title.clone(),
+            auteur: self.artist.clone(),
+            licence: self.license.clone(),
+            url_licence: self.license_url.clone(),
+            url_page: self.page_url.clone(),
+        }
+    }
 }
 
 struct Candidat {

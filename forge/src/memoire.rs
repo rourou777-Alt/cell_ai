@@ -1,5 +1,6 @@
 //! Mémoire persistante des statistiques et corrections de compilation validées.
 
+use crate::assets::InfoMedia;
 use crate::util;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -12,8 +13,10 @@ const FICHIER_MEMOIRE: &str = "memoire.json";
 const FICHIER_CORROMPU: &str = "memoire.corrompue.json";
 const DOSSIER_CACHE: &str = "cache";
 const MAX_LECONS: usize = 200;
+const MAX_MEDIAS_HISTORIQUE: usize = 100;
 const MAX_MEMOIRE_OCTETS: usize = 4 * 1024 * 1024;
 const MAX_LECONS_AFFICHEES: usize = 5;
+const MAX_MEDIAS_AFFICHES: usize = 5;
 
 /// Une correction qui a résolu une erreur de compilation Rust.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -24,6 +27,16 @@ pub struct LeconCorrection {
     pub avant: String,
     pub apres: String,
     pub reussites: u32,
+}
+
+/// Média téléchargé puis supprimé après génération; on garde seulement les liens.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EntreeHistoriqueMedia {
+    pub description_jeu: String,
+    pub image: InfoMedia,
+    pub audio: InfoMedia,
+    pub date: String,
 }
 
 /// Compteurs cumulés sur toutes les générations.
@@ -37,6 +50,7 @@ pub struct Statistiques {
     pub reparations_automatiques: u64,
     pub recherches_web: u64,
     pub duree_totale_secondes: u64,
+    pub medias_telecharges: u64,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -44,6 +58,8 @@ pub struct Statistiques {
 struct Contenu {
     lecons: Vec<LeconCorrection>,
     statistiques: Statistiques,
+    #[serde(default)]
+    historique_medias: Vec<EntreeHistoriqueMedia>,
 }
 
 /// Mémoire d'apprentissage chargée depuis un dossier.
@@ -154,6 +170,26 @@ impl Memoire {
         }
     }
 
+    /// Enregistre les liens des médias téléchargés (bytes déjà supprimés après génération).
+    pub fn enregistrer_medias(
+        &mut self,
+        description: &str,
+        image: InfoMedia,
+        audio: InfoMedia,
+        date: &str,
+    ) {
+        self.contenu.historique_medias.push(EntreeHistoriqueMedia {
+            description_jeu: util::tronquer(description, 200),
+            image,
+            audio,
+            date: date.to_string(),
+        });
+        if self.contenu.historique_medias.len() > MAX_MEDIAS_HISTORIQUE {
+            self.contenu.historique_medias.remove(0);
+        }
+        self.stats.medias_telecharges = self.stats.medias_telecharges.saturating_add(1);
+    }
+
     /// Les corrections validées les plus pertinentes pour des erreurs identiques ou proches.
     pub fn lecons_pour(&self, cles: &[String], max: usize) -> Vec<&LeconCorrection> {
         let mots_recherche = util::mots_cles(&cles.join(" "));
@@ -190,6 +226,7 @@ impl Memoire {
              Corrections du modèle acceptées / refusées : {} / {}\n\
              Réparations automatiques (sans IA) : {}\n\
              Recherches web : {}\n\
+             Médias téléchargés : {}\n\
              Temps total : {} min\n\
              Leçons de correction : {}\n",
             s.jeux_generes,
@@ -198,6 +235,7 @@ impl Memoire {
             s.corrections_refusees,
             s.reparations_automatiques,
             s.recherches_web,
+            s.medias_telecharges,
             s.duree_totale_secondes / 60,
             self.contenu.lecons.len(),
         );
@@ -206,6 +244,25 @@ impl Memoire {
         lecons.sort_by_key(|a| Reverse(a.reussites));
         for lecon in lecons.into_iter().take(MAX_LECONS_AFFICHEES) {
             texte.push_str(&format!("  x{} {}\n", lecon.reussites, lecon.message));
+        }
+
+        if !self.contenu.historique_medias.is_empty() {
+            texte.push_str("Derniers médias utilisés :\n");
+            for entree in self
+                .contenu
+                .historique_medias
+                .iter()
+                .rev()
+                .take(MAX_MEDIAS_AFFICHES)
+            {
+                texte.push_str(&format!(
+                    "  [{}] {} → image: {} | son: {}\n",
+                    entree.date,
+                    util::tronquer(&entree.description_jeu, 60),
+                    entree.image.url_page,
+                    entree.audio.url_page
+                ));
+            }
         }
         texte
     }
@@ -297,6 +354,37 @@ mod tests {
 
         assert_eq!(trouvees.len(), 1);
         assert!(trouvees[0].apres.contains("TextFont"));
+        let _ = fs::remove_dir_all(&dossier);
+    }
+
+    #[test]
+    fn historique_medias_persiste_et_compte() {
+        let dossier = dossier_test("historique_medias");
+        let mut memoire = Memoire::ouvrir(&dossier).unwrap();
+        let image = InfoMedia {
+            chemin: "forge/background.jpg".into(),
+            titre: "Test Image".into(),
+            auteur: "A".into(),
+            licence: "CC0".into(),
+            url_licence: "https://creativecommons.org/publicdomain/zero/1.0/".into(),
+            url_page: "https://commons.wikimedia.org/wiki/File:Test".into(),
+        };
+        let audio = InfoMedia {
+            chemin: "forge/soundtrack.ogg".into(),
+            titre: "Test Audio".into(),
+            auteur: "B".into(),
+            licence: "CC0".into(),
+            url_licence: "https://creativecommons.org/publicdomain/zero/1.0/".into(),
+            url_page: "https://commons.wikimedia.org/wiki/File:Audio".into(),
+        };
+        memoire.enregistrer_medias("un vaisseau évite des astéroïdes", image, audio, "2026-01-01");
+        memoire.sauvegarder().unwrap();
+
+        let rouverte = Memoire::ouvrir(&dossier).unwrap();
+        assert_eq!(rouverte.stats.medias_telecharges, 1);
+        assert_eq!(rouverte.contenu.historique_medias.len(), 1);
+        assert_eq!(rouverte.contenu.historique_medias[0].image.titre, "Test Image");
+        assert!(rouverte.rapport().contains("Derniers médias utilisés"));
         let _ = fs::remove_dir_all(&dossier);
     }
 }

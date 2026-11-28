@@ -61,6 +61,42 @@ pub fn maintenant_nanos() -> u64 {
         .unwrap_or(1)
 }
 
+/// Date UTC au format ISO 8601 (YYYY-MM-DD).
+pub fn date_iso() -> String {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let (annee, mois, jour) = jours_vers_date(secs / 86400);
+    format!("{annee:04}-{mois:02}-{jour:02}")
+}
+
+/// Convertit un nombre de jours depuis 1970-01-01 en (année, mois, jour) grégororien.
+fn jours_vers_date(jours: u64) -> (u64, u64, u64) {
+    let mut annee = 1970u64;
+    let mut reste = jours;
+    loop {
+        let bissextile = (annee % 4 == 0 && annee % 100 != 0) || annee % 400 == 0;
+        let dans_annee = if bissextile { 366 } else { 365 };
+        if reste < dans_annee {
+            break;
+        }
+        reste -= dans_annee;
+        annee += 1;
+    }
+    let bissextile = (annee % 4 == 0 && annee % 100 != 0) || annee % 400 == 0;
+    let longueurs = [31u64, if bissextile { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    let mut mois = 1u64;
+    for &l in &longueurs {
+        if reste < l {
+            return (annee, mois, reste + 1);
+        }
+        reste -= l;
+        mois += 1;
+    }
+    (annee, 12, reste + 1)
+}
+
 /// Écrit un fichier de façon atomique (fichier temporaire puis renommage) en créant les dossiers.
 pub fn ecrire_atomique(chemin: &Path, contenu: &str) -> Result<()> {
     if let Some(parent) = chemin.parent() {
@@ -301,5 +337,30 @@ mod tests {
         assert!(fichier.starts_with(fs::canonicalize(&dossier).unwrap()));
         assert!(fichier.parent().unwrap().exists());
         let _ = fs::remove_dir_all(dossier);
+    }
+
+    #[test]
+    fn date_iso_a_le_bon_format() {
+        let date = date_iso();
+        assert_eq!(date.len(), 10);
+        assert!(date.starts_with("20"));
+        assert_eq!(date.chars().filter(|c| *c == '-').count(), 2);
+    }
+
+    #[test]
+    fn jours_vers_date_epoque_est_1970_01_01() {
+        assert_eq!(jours_vers_date(0), (1970, 1, 1));
+    }
+
+    #[test]
+    fn jours_vers_date_1_janvier_2024() {
+        // 2024-01-01 = 19723 jours après 1970-01-01
+        assert_eq!(jours_vers_date(19723), (2024, 1, 1));
+    }
+
+    #[test]
+    fn jours_vers_date_bissextile_29_fevrier_2024() {
+        // 2024-02-29 = 19723 + 31 + 28 = 19782
+        assert_eq!(jours_vers_date(19782), (2024, 2, 29));
     }
 }

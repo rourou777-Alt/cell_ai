@@ -44,16 +44,39 @@ Tu recevras des résultats web puis tu pourras répondre. Sinon, réponds direct
 struct Configuration {
     modele: String,
     dossier_cache: Option<PathBuf>,
+    passerelle: Option<PasserelleIA>,
+}
+
+/// Configuration d'une passerelle IA compatible OpenAI (AI Gateway).
+struct PasserelleIA {
+    url: String,
+    cle: String,
+    modele: String,
 }
 
 static CONFIGURATION: OnceLock<Configuration> = OnceLock::new();
 
-/// Fixe le modèle Ollama et le dossier de cache disque (`None` désactive le cache). À appeler une fois.
-pub fn configurer(modele: Option<String>, dossier_cache: Option<PathBuf>) {
+/// Fixe le modèle Ollama, le dossier de cache disque et optionnellement une passerelle IA externe.
+/// À appeler une fois.
+pub fn configurer(
+    modele: Option<String>,
+    dossier_cache: Option<PathBuf>,
+    passerelle: Option<(String, String, String)>,
+) {
+    let passerelle = passerelle.map(|(url, cle, modele)| PasserelleIA { url, cle, modele });
     let _ = CONFIGURATION.set(Configuration {
         modele: modele.unwrap_or_else(|| MODELE_PAR_DEFAUT.to_string()),
         dossier_cache,
+        passerelle,
     });
+}
+
+/// Indique si une passerelle IA externe est configurée.
+pub fn passerelle_active() -> bool {
+    CONFIGURATION
+        .get()
+        .and_then(|c| c.passerelle.as_ref())
+        .is_some()
 }
 
 /// Nom du modèle Ollama utilisé pour cette session.

@@ -99,6 +99,11 @@ pub fn construire(options: OptionsGeneration<'_>, mut memoire: Memoire) -> Resul
     } else {
         None
     };
+    if jeu_valide {
+        let (image_info, audio_info) = medias.infos();
+        let date = util::date_iso();
+        memoire.enregistrer_medias(description, image_info, audio_info, &date);
+    }
     memoire.stats.duree_totale_secondes = memoire
         .stats
         .duree_totale_secondes
