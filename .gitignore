@@ -1,0 +1,16 @@
+# Rust build output
+/target/
+/forge/target/
+
+# Forge's local model-response cache
+/.forge/cache/
+
+# Generated game projects
+/template_bevy/
+/jeu_godot/
+
+# Godot editor/import cache
+**/.godot/
+
+# Local command output
+/forge-test.log
